@@ -136,6 +136,10 @@ const sha = async s => [...new Uint8Array(await crypto.subtle.digest('SHA-256', 
 const digits = s => String(s || '').replace(/\D/g,'');
 // inside claude.ai the page's address in its frame is not the public link, so the public address is used there
 const CLAUDE_PAGE = 'https://claude.ai/artifact/JDKKZuy5LjQWDJSNN7frgC';
+// owner login: the password is stored only as a SHA-256 hash
+const OWNER_USER = 'Asan';
+const OWNER_HASH = 'bb73d27950cbb95a643d37834c232bac7f4079629123cbbc66b8c01df7a5608f';
+const fyOptions = sel => { const out = []; for (let s = 2024; s <= 2040; s++) { const y = s + '-' + String(s + 1).slice(2); out.push(`<option value="${y}" ${y === sel ? 'selected' : ''}>${y}</option>`); } return out.join(''); };
 const baseUrl = () => window.claude ? CLAUDE_PAGE : location.href.split('#')[0];
 const linkFor = id => baseUrl() + '#/k/' + id;
 const byDate = (a,b) => String(b.date).localeCompare(String(a.date));
@@ -146,6 +150,7 @@ let db = null, dbState = 'loading';
 let companies = [], entries = [];
 let route = {view:'owner'}, unlocked = false, tab = 'dash', editId = null, entriesFor = null, entriesUnsub = null, fy = null;
 let dirty = false;
+let ownerOk = false;
 
 function parseRoute(){
   const m = location.hash.match(/#\/k\/([A-Za-z0-9]+)/) || location.search.match(/[?&]k=([A-Za-z0-9]+)/);
@@ -288,13 +293,29 @@ function settingsHtml(){
       <label>${esc(tr(S.newPass))}<input type="password" name="new" required minlength="4"></label>
       <div class="acts"><button class="pri" type="submit">${esc(tr(S.changePass))}</button></div>
     </form>
+    <h3>${esc(tr({ur:'سسٹم سیٹنگ: گوگل ڈرائیو بیک اپ',en:'System settings: Google Drive backup'}))}</h3>
+    <form class="f" data-form="gmail">
+      <label>${esc(tr({ur:'جی میل اکاؤنٹ',en:'Gmail account'}))}<input type="email" name="gmail" value="${esc(co()?.gmail || '')}" required></label>
+      <div class="acts"><button class="pri" type="submit">${esc(tr(S.save))}</button></div>
+    </form>
+    <p class="msg">${esc(tr(co()?.gmail ? {ur:'جی میل محفوظ ہے۔ گوگل ڈرائیو پر روزانہ اپلوڈ کے لیے Google Drive کنیکٹر جوڑنا باقی ہے۔',en:'Gmail saved. Daily Google Drive upload still needs the Google Drive connector.'} : {ur:'جی میل ابھی درج نہیں۔',en:'Gmail not set yet.'}))}</p>
     <div class="acts"><button class="btn" data-act="export">${esc(tr(S.exportBk))}</button></div>
     <p class="msg">${esc(tr(S.driveNote))}</p>`;
 }
 
+function ownerLoginHtml(){
+  return `<div class="box"><h2>${esc(tr(S.owner))}</h2>
+    <form data-form="ownerlogin">
+      <label>${esc(tr({ur:'یوزر نیم',en:'Username'}))}<input name="user" required autocomplete="username"></label>
+      <label>${esc(tr(S.pass))}<input type="password" name="pass" required autocomplete="current-password"></label>
+      <div class="acts"><button class="pri" type="submit">${esc(tr(S.unlock))}</button></div>
+      <p class="msg" id="ownerErr"></p>
+    </form></div>`;
+}
 function ownerHtml(){
+  if (!ownerOk) return ownerLoginHtml();
   const rows = companies.slice().sort((a,b) => String(b.created).localeCompare(String(a.created))).map(c => `
-    <tr><td>${esc(c.name)}</td><td style="white-space:normal;word-break:break-all;direction:ltr">${esc(linkFor(c.id))}</td>
+    <tr><td>${esc(c.name)}<br><small>${esc(tr({ur:'مالی سال',en:'Financial year'}))}: <select data-ofy="${esc(c.id)}">${fyOptions(c.officialFy || fyLabel(new Date()))}</select></small></td><td style="white-space:normal;word-break:break-all;direction:ltr">${esc(linkFor(c.id))}</td>
     <td><div class="acts">
       <button class="btn sm" data-act="copy" data-id="${c.id}">${esc(tr(S.copy))}</button>
       <a class="btn sm" style="padding:4px 8px;border-radius:6px;text-decoration:none;color:inherit" href="${esc(linkFor(c.id))}" target="_blank" rel="noopener">${esc(tr(S.open))}</a>
@@ -307,6 +328,7 @@ function ownerHtml(){
       <label>${esc(tr(S.company))}<input name="name" required></label>
       <label>${esc(tr(S.phone))}<input name="phone" inputmode="numeric"></label>
       <label>${esc(tr(S.pass))}<input name="pass" required minlength="4"></label>
+      <label>${esc(tr({ur:'مالی سال',en:'Financial year'}))}<select name="ofy">${fyOptions(fyLabel(new Date()))}</select></label>
       <div class="acts"><button class="pri" type="submit">${esc(tr(S.create))}</button></div>
     </form>
     <h3>${esc(tr(S.links))}</h3>
@@ -360,12 +382,9 @@ function render(){
   lockBtn.hidden = false;
   lockBtn.textContent = tr(S.lock);
   nav.innerHTML = TABS.map(([k,l]) => `<button class="${k===tab?'on':''}" data-act="tab" data-tab="${k}">${esc(tr(l))}</button>`).join('');
-  const years = c.years && c.years.length ? c.years : [fyLabel(new Date())];
-  if (!fy || !years.includes(fy)) fy = years[years.length - 1];
-  const yearBar = `<div class="f" style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-bottom:12px">
-    <label>${esc(tr({ur:'مالی سال',en:'Financial year'}))}<select id="fySel">${years.map(y => `<option value="${esc(y)}" ${y===fy?'selected':''}>${esc(y)}</option>`).join('')}</select></label>
-    <button class="pri" data-act="newfy" type="button">${esc(tr({ur:'نیا مالی سال',en:'New financial year'}))}</button></div>`;
-  main.innerHTML = `<h2 style="margin-top:0">${esc(c.name)}</h2>` + yearBar + kilnHtml(c);
+  // the financial year is chosen by the owner; the admin cannot change it
+  fy = c.officialFy || fyLabel(new Date());
+  main.innerHTML = `<h2 style="margin-top:0">${esc(c.name)}</h2>` + kilnHtml(c);
 }
 
 /* ---------- actions ---------- */
@@ -444,7 +463,7 @@ document.addEventListener('submit', async e => {
       const name = String(fd.get('name')).trim(), pass = String(fd.get('pass'));
       if (pass.length < 4) return alert(tr(S.needNum));
       const id = rid();
-      await db.collection('companies').doc(id).set({name, phone: digits(fd.get('phone')), hash: await sha(pass), created: new Date().toISOString(), years: [fyLabel(new Date())]});
+      await db.collection('companies').doc(id).set({name, phone: digits(fd.get('phone')), hash: await sha(pass), created: new Date().toISOString(), officialFy: String(fd.get('ofy') || fyLabel(new Date()))});
       form.reset();
       return;
     }
@@ -453,6 +472,16 @@ document.addEventListener('submit', async e => {
       if (c && (await sha(String(fd.get('pass')))) === c.hash) { unlocked = true; render(); }
       else { const p = document.getElementById('passErr'); if (p) p.textContent = tr(S.wrong); }
       return;
+    }
+    if (kind === 'ownerlogin') {
+      if (String(fd.get('user')) === OWNER_USER && (await sha(String(fd.get('pass')))) === OWNER_HASH) { ownerOk = true; render(); }
+      else { const p = document.getElementById('ownerErr'); if (p) p.textContent = tr(S.wrong); }
+      return;
+    }
+    if (kind === 'gmail') {
+      const c = co(); if (!c) return;
+      await db.collection('companies').doc(c.id).update({gmail: String(fd.get('gmail')).trim()});
+      alert(tr(S.saved)); return;
     }
     if (kind === 'pass') {
       const c = co();
@@ -477,7 +506,10 @@ document.addEventListener('submit', async e => {
 });
 // remember when someone is typing in a form, so live updates do not wipe it
 document.addEventListener('input', () => { dirty = true; });
-document.addEventListener('change', e => { if (e.target.id === 'fySel') { fy = e.target.value; editId = null; render(); } });
+document.addEventListener('change', async e => {
+  const ofy = e.target.dataset && e.target.dataset.ofy;
+  if (ofy) { try { await db.collection('companies').doc(ofy).update({officialFy: e.target.value}); } catch (x) { alert((x && x.message) || String(x)); } }
+});
 document.addEventListener('focusout', () => { setTimeout(() => { if (!document.activeElement || document.activeElement.tagName !== 'INPUT') dirty = false; }, 0); });
 
 window.addEventListener('hashchange', () => { parseRoute(); render(); });
